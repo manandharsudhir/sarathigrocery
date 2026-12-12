@@ -80,7 +80,7 @@ class EmployeeDashboard extends StatelessWidget {
         .toList()
       ..sort((a, b) => a.createdDate.compareTo(b.createdDate));
 
-    final lowStock = inventory.products.where((p) => p.isLowStock).toList();
+    final lowStock = inventory.products.where((p) => p.needsReorder).toList();
 
     return CustomScrollView(
       slivers: [

@@ -434,7 +434,7 @@ class _InventoryReportScreen extends StatelessWidget {
               subtitle: Text('${p.category} · reorder at ${formatQty(p.reorderLevel)} ${p.unitLabel}'),
               trailing: Text(
                 '${p.describeQty(p.stockQty)} in stock',
-                style: TextStyle(color: p.isLowStock ? Colors.red : null, fontWeight: p.isLowStock ? FontWeight.bold : null),
+                style: TextStyle(color: p.needsReorder ? Colors.red : null, fontWeight: p.needsReorder ? FontWeight.bold : null),
               ),
             )).toList(),
       ),

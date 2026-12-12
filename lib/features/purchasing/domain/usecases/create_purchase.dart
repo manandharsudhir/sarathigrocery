@@ -33,9 +33,15 @@ class CreatePurchase {
 
     for (final item in items) {
       final p = item.product;
+      _books.costChanging(p);
       final before = p.stockQty;
       // Weighted average cost; stock at or below zero restarts at this price.
       final cost = before > 0 ? (before * p.purchasePrice + item.lineTotal) / (before + item.baseQty) : item.unitCost / item.size;
+      // Oversold (stock below zero): those units left the books at the old
+      // cost but are replaced at this one, so the difference leaves stock.
+      if (before < 0 && p.purchasePrice > 0 && (cost - p.purchasePrice).abs() > 1e-9) {
+        _books.stockValueChanged(p, before * (cost - p.purchasePrice), 'Oversold stock replaced at a new cost', by: userName);
+      }
       _products.increaseStock(p, item.baseQty);
       _products.updateProduct(p, purchasePrice: cost);
     }

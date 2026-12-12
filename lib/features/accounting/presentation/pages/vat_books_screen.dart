@@ -19,10 +19,10 @@ List<SalesBookRow> salesBook(SalesController sales, DateTime from, DateTime to) 
   bool inside(DateTime d) => !d.isBefore(from) && !d.isAfter(to);
   return [
     for (final s in sales.sales)
-      if (s.invoiceNumber != null && inside(s.date))
+      if (s.isTaxInvoice && inside(s.date))
         (date: s.date, number: s.invoiceNumber!, buyer: s.customer?.name ?? 'Walk-in', pan: s.buyerPan, total: s.total, exempt: s.exemptAmount, taxable: s.taxableAmount, vat: s.vatAmount),
     for (final n in sales.creditNotes)
-      if (inside(n.date))
+      if (n.sale.isTaxInvoice && inside(n.date))
         (date: n.date, number: n.number, buyer: n.sale.customer?.name ?? 'Walk-in', pan: n.sale.buyerPan, total: -n.total, exempt: -n.exemptAmount, taxable: -n.sale.taxableAmount, vat: -n.vatAmount),
   ]..sort((a, b) => a.date.compareTo(b.date));
 }

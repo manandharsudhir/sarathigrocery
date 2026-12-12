@@ -225,7 +225,7 @@ void main() {
     expect(find.text('Udharo'), findsNothing, reason: 'walk-ins pay in full');
     await tester.tap(find.text('Complete sale'));
     await tester.pumpAndSettle();
-    expect(find.text('Sale Complete'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^Bill \d{4}/\d{2}-\d{4}$')), findsOneWidget);
     expect(owner.sales.sales.single.items.single.qty, 3);
     expect(owner.sales.sales.single.isCredit, isFalse);
     await tester.tap(find.text('Done'));
@@ -248,7 +248,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Complete sale'));
     await tester.pumpAndSettle();
-    expect(find.text('Sale Complete'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^Bill \d{4}/\d{2}-\d{4}$')), findsOneWidget);
     final sale = owner.sales.sales.last;
     expect(sale.isCredit, isTrue);
     expect(sale.customer, shop);

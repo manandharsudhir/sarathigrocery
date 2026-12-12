@@ -65,7 +65,7 @@ Future<Customer?> showCustomerFormSheet(
             TextField(
               controller: pan,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'PAN / VAT no. (optional, for tax invoices)'),
+              decoration: const InputDecoration(labelText: 'PAN / VAT no. (optional, 9 digits, printed on bills)'),
             ),
             const SizedBox(height: 8),
             if (!setsTerms)
@@ -108,8 +108,9 @@ Future<Customer?> showCustomerFormSheet(
               width: double.infinity,
               child: FilledButton(
                 onPressed: () {
-                  final openingBalance =
-                      double.tryParse(opening.text.trim()) ?? 0;
+                  final openingBalance = opening.text.trim().isEmpty
+                      ? 0.0
+                      : double.tryParse(opening.text.trim());
                   final creditLimit = setsTerms
                       ? double.tryParse(limit.text.trim())
                       : 0.0;
@@ -117,10 +118,21 @@ Future<Customer?> showCustomerFormSheet(
                     setSheetState(() => error = 'Name and phone are required.');
                     return;
                   }
+                  if (openingBalance == null || openingBalance < 0) {
+                    setSheetState(
+                      () => error = 'Enter old udharo as a number, 0 or more.',
+                    );
+                    return;
+                  }
                   if (creditLimit == null || creditLimit < 0) {
                     setSheetState(
                       () => error = 'Enter a credit limit of 0 or more.',
                     );
+                    return;
+                  }
+                  // Nepal's PAN (also the VAT number) is 9 digits.
+                  if (pan.text.trim().isNotEmpty && !RegExp(r'^\d{9}$').hasMatch(pan.text.trim())) {
+                    setSheetState(() => error = 'PAN / VAT no. is 9 digits.');
                     return;
                   }
                   final userName = auth.currentUser?.name ?? '';

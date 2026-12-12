@@ -7,6 +7,7 @@ import 'package:sarathigrocery/core/utils/formatters.dart';
 import 'package:sarathigrocery/features/accounting/domain/entities/accounts.dart';
 import 'package:sarathigrocery/features/sales/domain/entities/credit_note.dart';
 import 'package:sarathigrocery/features/sales/domain/entities/sale.dart';
+import 'package:sarathigrocery/features/sales/domain/entities/sale_status.dart';
 import 'package:sarathigrocery/features/settings/domain/entities/business_settings.dart';
 
 /// The bill as lines of (label, value): shared by the screen and the PDF so
@@ -36,7 +37,7 @@ List<(String, String)> editRows(Sale sale, String? replaces) => [
 }) {
   final showPaid = paid != null && sale.isCredit && creditNote == null;
   final net = sale.total - returned;
-  final tax = sale.invoiceNumber != null;
+  final tax = sale.isTaxInvoice;
   final date = billDate(sale, creditNote);
   return (
     title: creditNote != null ? 'Credit Note' : (tax ? 'Tax Invoice' : 'Invoice'),
@@ -49,7 +50,7 @@ List<(String, String)> editRows(Sale sale, String? replaces) => [
       ('Date', '${formatBs(date)} (${formatDate(date)})'),
       for (final (k, v) in editRows(sale, replaces)) (k, v),
       ('Buyer', sale.customer?.name ?? 'Walk-in customer'),
-      if (sale.buyerPan.isNotEmpty) ('Buyer PAN', sale.buyerPan),
+      if (sale.buyerPan.isNotEmpty) ('Buyer PAN/VAT', sale.buyerPan),
       ('Payment', billPayment(sale, paid: paid, returned: returned)),
     ],
     lines: [
@@ -74,19 +75,24 @@ List<(String, String)> editRows(Sale sale, String? replaces) => [
 /// words, totals, and signature lines.
 /// [copies]: one page per label (printing: customer + shop copy).
 Future<Uint8List> billPdf(Sale sale, BusinessSettings seller, {CreditNote? creditNote, double? paid, double returned = 0, String? replaces, List<String> copies = const ['']}) {
-  final tax = sale.invoiceNumber != null;
+  final tax = sale.isTaxInvoice;
   final date = billDate(sale, creditNote);
   final c = billContent(sale, seller, creditNote: creditNote, paid: paid, returned: returned, replaces: replaces);
   final customer = sale.customer;
+  final net = sale.total - returned;
+  final thisDue = sale.isCredit ? net - (paid ?? 0) : 0.0;
   return billLayoutPdf(
     copies: copies,
+    dues: customer == null || creditNote != null || sale.status != SaleStatus.completed
+        ? const []
+        : duesRows(owes: customer.outstandingBalance, thisDue: thisDue),
     seller: seller,
     title: c.title,
     vat: tax,
     left: [
       ('Customer Name', customer?.name ?? 'Walk-in customer'),
       if (customer != null && customer.location.isNotEmpty) ('Customer Address', customer.location),
-      if (sale.buyerPan.isNotEmpty) ('Customer ${tax ? 'VAT' : 'PAN'} No', sale.buyerPan),
+      if (sale.buyerPan.isNotEmpty) ('Customer PAN/VAT No', sale.buyerPan),
       ('Mode of payment', billPayment(sale, paid: paid, returned: returned)),
     ],
     right: [
@@ -136,6 +142,7 @@ Future<Uint8List> billLayoutPdf({
   required double total,
   String remarks = '',
   String preparedBy = '',
+  List<(String, String)> dues = const [],
 }) {
   final now = DateTime.now();
   const small = pw.TextStyle(fontSize: 9);
@@ -247,6 +254,18 @@ Future<Uint8List> billLayoutPdf({
             decoration: const pw.BoxDecoration(border: pw.Border(left: pw.BorderSide(width: 0.8), right: pw.BorderSide(width: 0.8), bottom: pw.BorderSide(width: 0.8))),
             child: pw.Text('Remarks : $remarks'),
           ),
+          if (dues.isNotEmpty)
+            pw.Align(
+              alignment: pw.Alignment.centerRight,
+              child: pw.Container(
+                width: 200,
+                margin: const pw.EdgeInsets.only(top: 6),
+                child: pw.Table(
+                  border: pw.TableBorder.all(width: 0.8),
+                  children: [for (final (k, v) in dues) pw.TableRow(children: [td(k, style: bold), td(v, align: r)])],
+                ),
+              ),
+            ),
           pw.SizedBox(height: 10),
           pw.Text('Printed Date: ${billDmy(now)}, Time: ${_time(now)}', style: small),
           pw.SizedBox(height: 40),
@@ -270,6 +289,21 @@ pw.Widget _signature(String name, String label) => pw.SizedBox(
         pw.Text(label, textAlign: pw.TextAlign.center, style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
       ]),
     );
+
+/// The customer's account under a bill/slip, from their live balance at
+/// print time (not stored, so a reprint shows that day's figure). [owes]:
+/// what they owe now including this document; [thisDue]: what this document
+/// itself still adds. Empty when there are no other dues; negative = advance.
+List<(String, String)> duesRows({required double owes, required double thisDue, DateTime? asOf}) {
+  final previous = owes - thisDue;
+  if (previous.abs() < 0.005) return const [];
+  String row(double v) => v < 0 ? 'Advance ${billMoney(-v)}' : billMoney(v);
+  return [
+    ('Account as of', billDmy(asOf ?? DateTime.now())),
+    (previous < 0 ? 'Advance paid' : 'Previous dues', billMoney(previous.abs())),
+    ('Total due', row(owes)),
+  ];
+}
 
 /// "Credit" for udharo, else the money account it was paid into.
 /// [paid]: how much of a credit bill is paid off so far, when known.

@@ -35,7 +35,7 @@ import 'package:sarathigrocery/features/settings/domain/entities/business_settin
       ('Customer', customer.name),
       if (address.isNotEmpty) ('Customer address', address),
       if (customer.phone.isNotEmpty) ('Phone', customer.phone),
-      if (customer.pan.isNotEmpty) ('Customer PAN', customer.pan),
+      if (customer.pan.isNotEmpty) ('Customer PAN/VAT', customer.pan),
       ('Delivery', order.deliveryType == DeliveryType.delivery ? 'Delivery' : 'Pickup'),
       ('Payment', orderSlipPayment(order, paid)),
     ],
@@ -77,7 +77,7 @@ Future<Uint8List> orderSlipPdf(CustomerOrder order, BusinessSettings seller, {do
       ('Customer Name', customer.name),
       if (address.isNotEmpty) ('Customer Address', address),
       if (customer.phone.isNotEmpty) ('Phone', customer.phone),
-      if (customer.pan.isNotEmpty) ('Customer ${vat ? 'VAT' : 'PAN'} No', customer.pan),
+      if (customer.pan.isNotEmpty) ('Customer PAN/VAT No', customer.pan),
       ('Delivery', order.deliveryType == DeliveryType.delivery ? 'Delivery' : 'Pickup'),
       ('Mode of payment', orderSlipPayment(order, paid)),
     ],
@@ -99,6 +99,14 @@ Future<Uint8List> orderSlipPdf(CustomerOrder order, BusinessSettings seller, {do
     ],
     total: order.total,
     remarks: c.note,
+    // Before the bill is issued the balance doesn't include this order yet
+    // (a prepayment already lowered it). Older orders were billed on delivery.
+    dues: order.status == OrderStatus.cancelled
+        ? const []
+        : duesRows(
+            owes: customer.outstandingBalance + (order.invoiceId == null && order.status != OrderStatus.delivered ? order.total : 0),
+            thisDue: order.total - paid,
+          ),
   );
 }
 

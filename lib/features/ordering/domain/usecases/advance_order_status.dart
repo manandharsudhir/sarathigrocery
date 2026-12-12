@@ -29,7 +29,8 @@ class AdvanceOrderStatus {
   final Books _books;
   final NotificationRepository _notifications;
 
-  /// Billing in a VAT shop issues a tax invoice: [bill] is its number.
+  /// Billing issues a numbered bill ([vatShop]: required): [bill] is its
+  /// number.
   /// [paidNow]: paid at the door for an order billed on delivery, so the
   /// credit check looks at what they will actually owe (payments already
   /// recorded are in the balance). [prepaid]: what was paid before dispatch,
@@ -39,7 +40,7 @@ class AdvanceOrderStatus {
     final oldStatus = order.status;
     if (oldStatus == newStatus || oldStatus == OrderStatus.delivered || oldStatus == OrderStatus.cancelled) return;
     final bills = order.invoiceId == null && (newStatus == OrderStatus.outForDelivery || newStatus == OrderStatus.delivered);
-    if (bills && vatShop && bill == null) throw StateError('Billing an order in a VAT shop issues a tax invoice: use Dispatch / Deliver.');
+    if (bills && vatShop && bill == null) throw StateError('Billing an order issues a numbered bill: use Dispatch / Deliver.');
     if (newStatus == OrderStatus.cancelled && order.invoiceId != null) throw StateError('This order is billed: mark it not delivered first.');
 
     if (newStatus == OrderStatus.cancelled) {

@@ -75,7 +75,7 @@ class AppScope {
     final paymentRepository = PaymentRepositoryImpl(customerRepository);
     final journalRepository = JournalRepositoryImpl();
     final billNumbers = BillNumbers(shopStore.get);
-    final books = Books(journalRepository, () => settingsRepository.current);
+    final books = Books(journalRepository, () => settingsRepository.current, sales: () => saleRepository.sales);
 
     final collections = {
       for (final c in [

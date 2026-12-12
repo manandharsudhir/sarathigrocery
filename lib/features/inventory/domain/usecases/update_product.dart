@@ -41,6 +41,7 @@ class UpdateProduct {
       _audit.record(userName, 'Pack prices changed', 'Product', entityId: product.id, oldValue: _describe(product.packs), newValue: _describe(packs));
     }
     if (purchasePrice != null && (purchasePrice - product.purchasePrice).abs() >= 0.005) {
+      _books.costChanging(product);
       _books.stockRevalued(product, product.purchasePrice, purchasePrice, by: userName);
     }
     _products.updateProduct(

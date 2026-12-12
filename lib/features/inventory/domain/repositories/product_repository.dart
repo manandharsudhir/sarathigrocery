@@ -66,6 +66,11 @@ abstract class ProductRepository {
 
   void decreaseStock(Product product, double qty);
 
+  /// Sold goods come back into stock at [unitCost] (per base unit, what the
+  /// books take back). The average cost is re-weighted so stock × cost still
+  /// equals the books' stock value. Without a cost, it's [increaseStock].
+  void restock(Product product, double qty, {double? unitCost});
+
   /// Reserves stock for a placed-but-not-yet-delivered order (does not
   /// touch [Product.stockQty]).
   void reserveStock(Product product, double qty);

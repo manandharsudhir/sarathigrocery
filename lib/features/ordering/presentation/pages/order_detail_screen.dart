@@ -57,7 +57,7 @@ Future<void> showDeliverSheet(BuildContext context, CustomerOrder order, Orderin
   showDialog(
     context: navigator.context,
     builder: (context) => AlertDialog(
-      title: Text(sale.invoiceNumber == null ? 'Delivered' : 'Delivered · Tax invoice ${sale.invoiceNumber}'),
+      title: Text(sale.invoiceNumber == null ? 'Delivered' : 'Delivered · ${sale.isTaxInvoice ? 'Tax invoice' : 'Bill'} ${sale.invoiceNumber}'),
       content: Text('${order.customer.name}\nTotal: ${formatNpr(sale.total)}'),
       actions: [
         TextButton(
@@ -207,7 +207,7 @@ class OrderDetailScreen extends StatelessWidget {
                   padding: const EdgeInsets.only(top: 8),
                   child: OutlinedButton.icon(
                     icon: const Icon(Icons.receipt_long_outlined),
-                    label: Text(invoice.invoiceNumber == null ? 'View bill' : 'View tax invoice ${invoice.invoiceNumber}'),
+                    label: Text(invoice.invoiceNumber == null ? 'View bill' : 'View ${invoice.isTaxInvoice ? 'tax invoice' : 'bill'} ${invoice.invoiceNumber}'),
                     onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => InvoiceScreen(sale: invoice, sales: sales, auth: auth))),
                   ),
                 ),
@@ -326,7 +326,7 @@ class _StaffActions extends StatelessWidget {
             if (order.invoiceId == null)
               Expanded(
                 child: OutlinedButton(
-                  onPressed: () => controller.advanceOrderStatus(order, OrderStatus.cancelled, userName: user.name, userId: user.id),
+                  onPressed: () => _cancel(context, user),
                   child: const Text('Cancel Order'),
                 ),
               )
@@ -345,6 +345,23 @@ class _StaffActions extends StatelessWidget {
 }
 
 extension on _StaffActions {
+  Future<void> _cancel(BuildContext context, AppUser user) async {
+    final paid = controller.paidFor(order);
+    final reason = await promptText(
+      context,
+      title: 'Cancel order ${order.id}?',
+      label: paid > 0 ? 'Why? (${formatNpr(paid)} paid stays as credit)' : 'Why? (customer changed mind, ...)',
+    );
+    if (reason == null || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await controller.cancel(order, reason, by: user);
+      messenger.showSnackBar(const SnackBar(content: Text('Order cancelled.')));
+    } on PaymentException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
   Future<void> _notDelivered(BuildContext context, AppUser user) async {
     final reason = await promptText(context, title: 'Not delivered', label: 'Why? (customer away, refused all, ...)');
     if (reason == null || !context.mounted) return;

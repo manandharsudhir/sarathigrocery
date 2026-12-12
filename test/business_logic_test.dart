@@ -105,6 +105,21 @@ void main() {
     expect(p.matches('oil'), isFalse);
   });
 
+  // TEMPORARY: remove with AccountingController.fixStockGap.
+  test('fix stock gap: one adjustment brings stock at cost back in line', () async {
+    final scope = await signedIn(UserRole.owner);
+    final me = scope.auth.currentUser!;
+    expect(scope.accounting.booksBalanced, isTrue);
+    // The old bug: cost of sale booked at a later average cost.
+    scope.accounting.manualEntry({Acc.cogs: 437.5, Acc.stock: -437.5}, 'skew', DateTime.now(), by: me);
+    expect(scope.accounting.stockGap, 437.5);
+    scope.accounting.fixStockGap(by: me);
+    expect(scope.accounting.stockGap, 0);
+    expect(scope.accounting.booksBalanced, isTrue);
+    scope.accounting.fixStockGap(by: me);
+    expect(scope.accounting.journal.where((e) => e.kind == 'manual').length, 2, reason: 'nothing more once balanced');
+  });
+
   group('sales', () {
     test('cancelSale reverses stock and customer balance', () async {
       final scope = await signedIn(UserRole.owner);
@@ -262,6 +277,7 @@ void main() {
       expect(product.availableStock, stockBefore - 3);
 
       scope.ordering.advanceOrderStatus(order!, OrderStatus.confirmed, userName: 'Owner');
+      await scope.ordering.dispatch(order, by: scope.auth.currentUser!);
       scope.ordering.advanceOrderStatus(order, OrderStatus.delivered, userName: 'Owner');
 
       expect(product.reservedQty, 0);
@@ -279,6 +295,29 @@ void main() {
 
       expect(product.reservedQty, 0);
       expect(product.stockQty, stockBefore);
+    });
+
+    test('cancel needs a reason, waits for the server and rolls back when refused', () async {
+      final business = await TestBusiness.create();
+      final scope = await business.device(UserRole.employee);
+      final me = scope.auth.currentUser!;
+      final product = scope.inventory.products.first;
+      final order = scope.ordering.placeOrderFor(scope.customers.customers.first, atMinimum({product: 2}), deliveryType: DeliveryType.pickup, staff: me)!;
+      await pumpEventQueue();
+      final reserved = product.reservedQty;
+
+      expect(() => scope.ordering.cancel(order, '  ', by: me), throwsA(isA<PaymentException>()));
+
+      business.store.rejectIf = (_) => true;
+      await expectLater(scope.ordering.cancel(order, 'changed mind', by: me), throwsA(isA<PaymentException>()));
+      expect(order.status, OrderStatus.placed);
+      expect(product.reservedQty, reserved);
+
+      business.store.rejectIf = null;
+      await scope.ordering.cancel(order, 'changed mind', by: me);
+      expect(order.status, OrderStatus.cancelled);
+      expect(product.reservedQty, reserved - 2);
+      expect(scope.auditRepository.entries.any((e) => e.action == 'Order cancelled' && e.newValue == 'changed mind'), isTrue);
     });
   });
 
@@ -619,7 +658,7 @@ void main() {
 
       final delivery = await business.device(UserRole.delivery);
       final dOrder = delivery.ordering.orders.single;
-      delivery.ordering.advanceOrderStatus(dOrder, OrderStatus.outForDelivery, userName: 'Delivery');
+      await delivery.ordering.dispatch(dOrder, by: delivery.auth.currentUser!);
       await delivery.ordering.deliverAndCollect(dOrder, amount: 7000, method: PaymentMethod.cash, signature: testSignature(), signedName: 'x', collector: delivery.auth.currentUser!);
       await pumpEventQueue();
       final invoice = owner.sales.sales.firstWhere((x) => x.orderId == order.id);
@@ -708,6 +747,30 @@ void main() {
       owner.settings.setVat(registered: true, pan: '601234567', rate: 13, pricesIncludeVat: included);
       return owner;
     }
+
+    test('shop without VAT: PAN bills numbered in their own series, kept out of the VAT books; switching VAT on starts tax invoices at 1', () async {
+      final owner = await signedIn(UserRole.owner);
+      owner.settings.setVat(registered: false, pan: '301234567', rate: 13, pricesIncludeVat: true);
+      final me = owner.auth.currentUser!;
+      final rice = owner.inventory.createProduct(name: 'Rice', category: 'General', unitPrice: 100, purchasePrice: 80, stockQty: 100, reorderLevel: 1);
+      final fy = BsDate.fiscalYearLabel(BsDate.fromAd(DateTime.now()).fiscalYear);
+
+      final first = await owner.sales.sell(items: [SaleItem(product: rice, qty: 1, unitPrice: 100)], isCredit: false, userName: me.name);
+      final second = await owner.sales.sell(items: [SaleItem(product: rice, qty: 1, unitPrice: 100)], isCredit: false, userName: me.name);
+      expect([first.invoiceNumber, second.invoiceNumber], ['$fy-0001', '$fy-0002']);
+      expect(first.isTaxInvoice, isFalse);
+      expect(first.vatAmount, 0);
+
+      await owner.sales.reverse(first, SaleStatus.cancelled, 'mistake', userName: me.name);
+      expect(owner.sales.creditNoteFor(first)!.series, startsWith('billcredit-'));
+
+      owner.settings.setVat(registered: true, pan: '301234567', rate: 13, pricesIncludeVat: true);
+      final taxed = await owner.sales.sell(items: [SaleItem(product: rice, qty: 1, unitPrice: 100)], isCredit: false, userName: me.name);
+      expect(taxed.invoiceNumber, '$fy-0001');
+      expect(taxed.isTaxInvoice, isTrue);
+      final (from, to) = (DateTime.now().subtract(const Duration(days: 1)), DateTime.now().add(const Duration(days: 1)));
+      expect(salesBook(owner.sales, from, to).map((r) => r.number), ['$fy-0001'], reason: 'PAN bills are not in the VAT sales book');
+    });
 
     test('VAT-inclusive tax invoices: numbered in order, VAT split out, exempt goods left out, books balanced', () async {
       final owner = await vatShop();
@@ -1371,9 +1434,10 @@ void main() {
       final owner = await business.device(UserRole.owner);
       final o = owner.ordering.orders.single;
       owner.ordering.assign(o, owner.ordering.deliverers.firstWhere((u) => u.role == UserRole.delivery), by: owner.auth.currentUser!);
-      for (final st in [OrderStatus.confirmed, OrderStatus.preparing, OrderStatus.ready, OrderStatus.outForDelivery]) {
+      for (final st in [OrderStatus.confirmed, OrderStatus.preparing, OrderStatus.ready]) {
         owner.ordering.advanceOrderStatus(o, st, userName: 'Owner');
       }
+      await owner.ordering.dispatch(o, by: owner.auth.currentUser!);
       await pumpEventQueue();
 
       final delivery = await business.device(UserRole.delivery);
@@ -1588,6 +1652,52 @@ void main() {
       expectBooksMatch(owner);
     });
 
+    test('oversold stock bought again at a new cost: the difference leaves stock, books still match', () async {
+      final owner = await signedIn(UserRole.owner);
+      final me = owner.auth.currentUser!;
+      final oil = owner.inventory.createProduct(name: 'Oil', category: 'General', unitPrice: 2900, purchasePrice: 2800, stockQty: 3, reorderLevel: 1);
+      // Two devices sold the last bottles at once.
+      owner.sales.recordSale(items: [SaleItem(product: oil, qty: 8, unitPrice: 2900)], isCredit: false, userName: me.name);
+      await pumpEventQueue();
+      expect(oil.stockQty, -5);
+      owner.purchasing.createPurchase(supplier: owner.suppliers.suppliers.first, items: [PurchaseItem(product: oil, qty: 20, unitCost: 2850)], userName: me.name);
+      await pumpEventQueue();
+      expect(oil.purchasePrice, 2850);
+      expectBooksMatch(owner);
+    });
+
+    test('old udharo can\'t be negative', () async {
+      final owner = await signedIn(UserRole.owner);
+      expect(() => owner.customers.createCustomer(name: 'Advance', phone: '9813333335', location: 'Patan', openingBalance: -500, by: owner.auth.currentUser!), throwsArgumentError);
+    });
+
+    test('goods returned after a purchase changed the cost come back at their old cost: books still match stock', () async {
+      final owner = await signedIn(UserRole.owner);
+      final me = owner.auth.currentUser!;
+      final oil = owner.inventory.createProduct(name: 'Oil', category: 'General', unitPrice: 2900, purchasePrice: 2800, stockQty: 20, reorderLevel: 1);
+      final customer = owner.customers.createCustomer(name: 'Returner', phone: '9813333334', location: 'Patan', creditLimit: 100000, by: me);
+      final part = await owner.sales.sell(items: [SaleItem(product: oil, qty: 8, unitPrice: 2900)], isCredit: true, customer: customer, userName: me.name);
+      final whole = await owner.sales.sell(items: [SaleItem(product: oil, qty: 2, unitPrice: 2900)], isCredit: true, customer: customer, userName: me.name);
+      await pumpEventQueue();
+      owner.purchasing.createPurchase(supplier: owner.suppliers.suppliers.first, items: [PurchaseItem(product: oil, qty: 10, unitCost: 2700)], userName: me.name);
+      await pumpEventQueue();
+      expect(oil.purchasePrice, closeTo(2750, 0.01));
+
+      await owner.sales.returnItems(part, {0: 5}, 'came back', userName: me.name);
+      await pumpEventQueue();
+      expect(oil.stockQty, 25);
+      expect(oil.purchasePrice, closeTo((20 * 2750 + 5 * 2800) / 25, 0.01));
+      expectBooksMatch(owner);
+
+      await owner.sales.reverse(whole, SaleStatus.returned, 'came back', userName: me.name);
+      await pumpEventQueue();
+      expectBooksMatch(owner);
+
+      await owner.sales.sell(items: [SaleItem(product: oil, qty: 5, unitPrice: 2900)], isCredit: true, customer: customer, userName: me.name);
+      await pumpEventQueue();
+      expectBooksMatch(owner);
+    });
+
     test('VAT shop: correcting a tax invoice issues a credit note and a new invoice in one save', () async {
       final owner = await signedIn(UserRole.owner);
       owner.settings.setVat(registered: true, pan: '601234567', rate: 13, pricesIncludeVat: true);
@@ -1686,6 +1796,30 @@ void paymentTests() {
       expect(cashier.accounting.booksBalanced, isTrue);
     });
 
+    test('a delivery bill\'s cost is booked at the cost the goods went out at, even if a purchase changes it first', () async {
+      final s = await scenario();
+      final me = s.owner.auth.currentUser!;
+      final shop = s.owner.customers.customers.firstWhere((c) => c.name == 'Kathmandu Kirana');
+      final ghee = s.owner.inventory.createProduct(name: 'Mustard oil', category: 'Oil', unitPrice: 3000, purchasePrice: 2800, stockQty: 10, reorderLevel: 1);
+      await pumpEventQueue();
+      final order = s.owner.ordering.placeOrderFor(shop, atMinimum({ghee: 2}), deliveryType: DeliveryType.delivery, staff: me)!;
+      s.owner.ordering.assign(order, s.owner.ordering.deliverers.firstWhere((u) => u.role == UserRole.delivery), by: me);
+      await pumpEventQueue();
+      final dOrder = s.delivery.ordering.orders.firstWhere((o) => o.id == order.id);
+      await s.delivery.ordering.deliverAndCollect(dOrder, amount: 0, method: PaymentMethod.cash, signature: testSignature(), signedName: 'x', collector: s.delivery.auth.currentUser!);
+      await pumpEventQueue();
+      final invoice = s.owner.sales.invoiceForOrder(order.id)!;
+      expect(s.owner.accounting.journal.any((e) => e.id == 'cogs-${invoice.id}'), isFalse, reason: 'delivery staff can\'t see costs');
+
+      s.owner.purchasing.createPurchase(supplier: s.owner.suppliers.suppliers.first, items: [PurchaseItem(product: ghee, qty: 10, unitCost: 2700)], userName: me.name);
+      await pumpEventQueue();
+      s.owner.accounting.postMissingCosts();
+      await pumpEventQueue();
+      for (final c in s.owner.accounting.checks) {
+        expect(c.books, closeTo(c.records, 0.01), reason: c.label);
+      }
+    });
+
     test('not delivered: the bill is cancelled, stock is held again, the next dispatch bills anew', () async {
       final s = await scenario();
       final me = s.owner.auth.currentUser!;
@@ -1721,7 +1855,7 @@ void paymentTests() {
     test('customer pays 7,000 at the door on a 5,000 order: 5,000 settles the order, 2,000 the old balance', () async {
       final s = await scenario();
       final order = s.delivery.ordering.orders.single;
-      s.delivery.ordering.advanceOrderStatus(order, OrderStatus.outForDelivery, userName: 'Delivery', userId: s.delivery.auth.currentUser!.id);
+      await s.delivery.ordering.dispatch(order, by: s.delivery.auth.currentUser!);
       final result = await s.delivery.ordering
           .deliverAndCollect(order, amount: 7000, method: PaymentMethod.cash, signature: testSignature(), signedName: 'Kirana owner', collector: s.delivery.auth.currentUser!);
       await pumpEventQueue();
@@ -1753,7 +1887,7 @@ void paymentTests() {
     test('short handover is recorded against the collector and flagged to the owner', () async {
       final s = await scenario();
       final order = s.delivery.ordering.orders.single;
-      s.delivery.ordering.advanceOrderStatus(order, OrderStatus.outForDelivery, userName: 'Delivery');
+      await s.delivery.ordering.dispatch(order, by: s.delivery.auth.currentUser!);
       await s.delivery.ordering.deliverAndCollect(order, amount: 7000, method: PaymentMethod.cash, signature: testSignature(), signedName: 'x', collector: s.delivery.auth.currentUser!);
       await pumpEventQueue();
 
@@ -1768,7 +1902,7 @@ void paymentTests() {
     test('nobody receives their own collection; the delivery role cannot receive at all', () async {
       final s = await scenario();
       final order = s.delivery.ordering.orders.single;
-      s.delivery.ordering.advanceOrderStatus(order, OrderStatus.outForDelivery, userName: 'Delivery');
+      await s.delivery.ordering.dispatch(order, by: s.delivery.auth.currentUser!);
       await s.delivery.ordering.deliverAndCollect(order, amount: 1000, method: PaymentMethod.cash, signature: testSignature(), signedName: 'x', collector: s.delivery.auth.currentUser!);
       final payment = s.delivery.payments.payments.single;
       expect(() => s.delivery.payments.settle(payment, 1000, receiver: s.delivery.auth.currentUser!), throwsA(isA<PaymentException>()));
@@ -1785,7 +1919,7 @@ void paymentTests() {
     test('delivered on credit, later paid at the counter: oldest balance is paid first', () async {
       final s = await scenario();
       final order = s.delivery.ordering.orders.single;
-      s.delivery.ordering.advanceOrderStatus(order, OrderStatus.outForDelivery, userName: 'Delivery');
+      await s.delivery.ordering.dispatch(order, by: s.delivery.auth.currentUser!);
       final result = await s.delivery.ordering.deliverAndCollect(order, amount: 0, method: PaymentMethod.cash, signature: testSignature(), signedName: 'x', collector: s.delivery.auth.currentUser!);
       expect(result, isNull);
       await pumpEventQueue();
@@ -1855,7 +1989,7 @@ void paymentTests() {
 
       // The other order on credit now takes them to 24,000: delivered anyway, flagged, owner told.
       final order = s.delivery.ordering.orders.single;
-      s.delivery.ordering.advanceOrderStatus(order, OrderStatus.outForDelivery, userName: 'Delivery');
+      await s.delivery.ordering.dispatch(order, by: s.delivery.auth.currentUser!);
       await s.delivery.ordering.deliverAndCollect(order, amount: 0, method: PaymentMethod.cash, signature: testSignature(), signedName: 'x', collector: s.delivery.auth.currentUser!);
       await pumpEventQueue();
       expect(order.status, OrderStatus.delivered);
@@ -1866,7 +2000,7 @@ void paymentTests() {
     test('no connection: delivery is refused, nothing is recorded, screens roll back', () async {
       final s = await scenario();
       final order = s.delivery.ordering.orders.single;
-      s.delivery.ordering.advanceOrderStatus(order, OrderStatus.outForDelivery, userName: 'Delivery');
+      await s.delivery.ordering.dispatch(order, by: s.delivery.auth.currentUser!);
       await pumpEventQueue();
       final shop = s.delivery.customers.customers.firstWhere((c) => c.name == 'Kathmandu Kirana');
       final stock = order.items.single.product.stockQty;
@@ -1945,7 +2079,7 @@ void paymentTests() {
         return false;
       };
       final order = s.delivery.ordering.orders.single;
-      s.delivery.ordering.advanceOrderStatus(order, OrderStatus.outForDelivery, userName: 'Delivery');
+      await s.delivery.ordering.dispatch(order, by: s.delivery.auth.currentUser!);
       await pumpEventQueue();
       recorded.clear();
 
@@ -1993,7 +2127,7 @@ void paymentTests() {
       expect(() => employee.payments.settle(held, 100, receiver: me), throwsA(isA<PaymentException>()));
 
       final order = s.delivery.ordering.orders.single;
-      s.delivery.ordering.advanceOrderStatus(order, OrderStatus.outForDelivery, userName: 'Delivery');
+      await s.delivery.ordering.dispatch(order, by: s.delivery.auth.currentUser!);
       s.owner.settings.setSafeguard(Safeguard.signature, true);
       s.owner.settings.setSafeguard(Safeguard.onlineOnly, true);
       await pumpEventQueue();

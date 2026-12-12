@@ -61,7 +61,14 @@ class Product {
 
   double get availableStock => stockQty - reservedQty;
 
-  bool get isLowStock => stockQty <= reorderLevel;
+  /// Nothing left to sell (what open orders hold back doesn't count).
+  bool get isOutOfStock => availableStock <= 0;
+
+  /// At or below the reorder level, out of stock included.
+  bool get needsReorder => availableStock <= reorderLevel;
+
+  /// Still some to sell, but at or below the reorder level.
+  bool get isLowStock => needsReorder && !isOutOfStock;
 
   bool get isNearExpiry =>
       expiryDate != null &&

@@ -193,6 +193,21 @@ class AccountingController extends ChangeNotifier {
     _done();
   }
 
+  // TEMPORARY: one-off repair for the stock gap left by order bills whose
+  // cost was booked at a later average cost (fixed by Books.costChanging).
+  // Remove once live shops are balanced.
+  double get stockGap {
+    final c = checks.firstWhere((c) => c.label == 'Stock at cost');
+    return ((c.records - c.books) * 100).roundToDouble() / 100;
+  }
+
+  void fixStockGap({required AppUser by}) {
+    postMissingCosts();
+    final gap = stockGap;
+    if (gap.abs() < 1) return;
+    manualEntry({Acc.stock: gap, Acc.cogs: -gap}, 'Stock at cost brought in line with stock records (order bills costed at a later average cost)', DateTime.now(), by: by);
+  }
+
   /// Closes the books through [end]: profit to retained earnings, year locked.
   void closeYear(DateTime end, {required AppUser by}) {
     if (by.role != UserRole.owner) throw AccountingException('Only the owner closes the year.');

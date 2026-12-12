@@ -131,8 +131,10 @@ service cloud.firestore {
         return name in get(/databases/$(database)/documents/shops/$(shopId)/settings/business).data.get('safeguards', []);
       }
 
-      // ---- VAT bills: tax invoices and credit notes are numbered in order
-      // per fiscal year, from counters/{kind-year} = {next}. A bill takes
+      // ---- Bills: every bill and credit note is numbered in order per
+      // fiscal year, from counters/{kind-year} = {next}. A VAT shop issues
+      // tax invoices (invoice-) and credit notes (credit-); any other shop
+      // PAN bills (bill-) and their credit notes (billcredit-). A bill takes
       // exactly the next number and moves the counter on by one in the same
       // batch, so two devices can never issue the same number (the second
       // is refused and retries).
@@ -146,6 +148,14 @@ service cloud.firestore {
           && getAfter(counterPath(series)).data.next == seq + 1;
       }
 
+      // A return against a bill with series [billSeries]: credit note of the
+      // same kind, or none if the bill wasn't numbered.
+      function creditFor(billSeries) {
+        return billSeries == null
+          || takesNumber(request.resource.data.get('invoiceSeries', null), request.resource.data.get('invoiceSeq', null),
+               billSeries.matches('bill-.*') ? 'billcredit' : 'credit');
+      }
+
       match /counters/{series} {
         allow read: if staff() || deliverer();
         allow create: if (staff() || deliverer()) && request.resource.data.keys().hasOnly(['next']) && request.resource.data.next == 2;
@@ -156,7 +166,8 @@ service cloud.firestore {
       match /creditNotes/{id} {
         allow read: if staff();
         allow create: if (can('cancelSales') || can('editSales'))
-          && takesNumber(request.resource.data.series, request.resource.data.seq, 'credit');
+          && (takesNumber(request.resource.data.series, request.resource.data.seq, 'credit')
+            || takesNumber(request.resource.data.series, request.resource.data.seq, 'billcredit'));
         allow delete: if isFounder(); // own shop's reset only (Settings → Danger zone)
       }
 
@@ -257,7 +268,9 @@ service cloud.firestore {
         allow read: if staff();
         allow create: if can('manageProducts');
         // Receiving a purchase records the latest cost.
-        allow update: if can('manageProducts') || can('createPurchases');
+        allow update: if can('manageProducts') || can('createPurchases')
+          // Returned goods re-weight the average cost.
+          || ((can('cancelSales') || can('editSales')) && changedOnly(['purchasePrice']));
         allow delete: if isFounder(); // own shop's reset only (Settings → Danger zone)
       }
 
@@ -313,12 +326,19 @@ service cloud.firestore {
 
       match /sales/{id} {
         allow read: if staff();
-        // A VAT shop's every sale is a numbered tax invoice; goods refused at
-        // the door (returnOf: the bill) carry a credit-note number instead.
+        // A VAT shop's every sale is a numbered tax invoice. Other shops
+        // number PAN bills too; an unnumbered one is still accepted (app
+        // versions from before PAN numbering), but a number must be the next.
+        // Goods refused at the door or brought back (returnOf: the bill)
+        // carry a credit-note number of the bill's kind when the bill was
+        // numbered.
         allow create: if request.resource.data.status == 'completed'
-          && (!vatShop() || (request.resource.data.get('returnOf', null) == null
-              ? takesNumber(request.resource.data.get('invoiceSeries', null), request.resource.data.get('invoiceSeq', null), 'invoice')
-              : takesNumber(request.resource.data.get('invoiceSeries', null), request.resource.data.get('invoiceSeq', null), 'credit')))
+          && (request.resource.data.get('returnOf', null) == null
+              ? (vatShop()
+                ? takesNumber(request.resource.data.get('invoiceSeries', null), request.resource.data.get('invoiceSeq', null), 'invoice')
+                : (request.resource.data.get('invoiceSeries', null) == null
+                  || takesNumber(request.resource.data.invoiceSeries, request.resource.data.get('invoiceSeq', null), 'bill')))
+              : creditFor(get(salePath(request.resource.data.returnOf)).data.get('invoiceSeries', null)))
           // Items brought back to the counter, and a sale entered again to
           // correct one, are reversals: the people who may cancel sales.
           && ((request.resource.data.get('returnOf', null) == null || request.resource.data.get('orderId', null) is string)

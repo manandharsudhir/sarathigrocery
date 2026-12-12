@@ -45,7 +45,8 @@ class ReverseSale {
     }
 
     for (final item in sale.items) {
-      _products.increaseStock(item.product, item.baseQty);
+      _books.costChanging(item.product);
+      _products.restock(item.product, item.baseQty, unitCost: item.unitCost == null ? null : item.unitCost! / item.size);
     }
 
     if (sale.isCredit && sale.customer != null) {

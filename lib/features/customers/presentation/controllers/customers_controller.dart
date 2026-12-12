@@ -46,6 +46,7 @@ class CustomersController extends ChangeNotifier {
   }) {
     final canSetTerms = by.can(Permission.manageCustomers);
     if (!canSetTerms && !by.can(Permission.createCustomers)) throw StateError('Not allowed to add customers');
+    if (openingBalance < 0) throw ArgumentError.value(openingBalance, 'openingBalance', 'Old udharo is 0 or more');
     final customer = _repository.create(
       name: name,
       phone: phone,

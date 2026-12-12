@@ -536,7 +536,7 @@ class _NewSaleScreenState extends State<NewSaleScreen> {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(needsApproval ? 'Sale Recorded: over credit limit' : (sale.invoiceNumber == null ? 'Sale Complete' : 'Tax invoice ${sale.invoiceNumber}')),
+        title: Text(needsApproval ? 'Sale Recorded: over credit limit' : (sale.invoiceNumber == null ? 'Sale Complete' : '${sale.isTaxInvoice ? 'Tax invoice' : 'Bill'} ${sale.invoiceNumber}')),
         content: Text(
           '${c?.name ?? 'Walk-in customer'}\n'
           'Total: ${formatNpr(sale.total)}\n'

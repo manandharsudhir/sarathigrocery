@@ -57,6 +57,7 @@ class ReversePurchase {
     _books.purchaseReversed(purchase, reason, by: userName);
     for (final item in purchase.items) {
       final p = item.product;
+      _books.costChanging(p);
       final value = p.stockQty * p.purchasePrice;
       final left = p.stockQty - item.baseQty;
       // Weighted average in reverse. If the bill's cost can't come out of

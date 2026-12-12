@@ -112,7 +112,7 @@ class ProductRepositoryImpl implements ProductRepository {
   Product? byId(String? id) => _products.byId(id);
 
   @override
-  int get lowStockCount => products.where((p) => p.isLowStock).length;
+  int get lowStockCount => products.where((p) => p.needsReorder).length;
 
   @override
   int get nearExpiryCount => products.where((p) => p.isNearExpiry).length;
@@ -225,6 +225,16 @@ class ProductRepositoryImpl implements ProductRepository {
 
   @override
   void decreaseStock(Product product, double qty) => _changeStock(product, stock: -qty);
+
+  @override
+  void restock(Product product, double qty, {double? unitCost}) {
+    final after = product.stockQty + qty;
+    // purchasePrice 0: this device can't see costs (or there is none yet).
+    if (unitCost != null && unitCost > 0 && product.purchasePrice > 0 && after > 1e-9 && (unitCost - product.purchasePrice).abs() > 1e-9) {
+      updateProduct(product, purchasePrice: (product.stockQty * product.purchasePrice + qty * unitCost) / after);
+    }
+    increaseStock(product, qty);
+  }
 
   @override
   void reserveStock(Product product, double qty) => _changeStock(product, reserved: qty);

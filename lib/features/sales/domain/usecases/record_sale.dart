@@ -85,9 +85,9 @@ class RecordSale {
     _books.sale(sale);
 
     for (final item in items) {
-      final wasLow = item.product.isLowStock;
+      final wasLow = item.product.needsReorder;
       _products.decreaseStock(item.product, item.baseQty);
-      if (!wasLow && item.product.isLowStock) {
+      if (!wasLow && item.product.needsReorder) {
         final left = 'Only ${item.product.describeQty(item.product.stockQty)} left.';
         _notifications.notify('Low stock: ${item.product.name}', left, role: UserRole.owner);
         _notifications.notify('Low stock: ${item.product.name}', left, role: UserRole.employee);

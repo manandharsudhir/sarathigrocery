@@ -129,8 +129,23 @@ class OrderingController extends ChangeNotifier {
   /// Moves [order] on. Going out for delivery bills it: in a VAT shop use
   /// [dispatch] (the tax invoice needs the server).
   void advanceOrderStatus(CustomerOrder order, OrderStatus newStatus, {required String userName, String? userId}) {
-    _advanceStatus(order, newStatus, userName: userName, userId: userId, vatShop: _vat() != null, prepaid: paidFor(order));
+    _advanceStatus(order, newStatus, userName: userName, userId: userId, vatShop: _numbers != null, prepaid: paidFor(order));
     _changed();
+  }
+
+  /// Cancels an unbilled [order] (stock reservation released) for [reason].
+  /// Waits for the server: if it's offline or refuses, nothing changes and
+  /// a [PaymentException] says so. Payments already taken stay as credit.
+  Future<void> cancel(CustomerOrder order, String reason, {required AppUser by}) async {
+    if (order.invoiceId != null) throw PaymentException('This order is billed: mark it not delivered first.');
+    if (order.status == OrderStatus.delivered || order.status == OrderStatus.cancelled) throw PaymentException('This order is already closed.');
+    final why = reason.trim();
+    if (why.isEmpty) throw PaymentException('Give a reason for cancelling.');
+    final old = order.status;
+    _advanceStatus(order, OrderStatus.cancelled, userName: by.name, userId: by.id);
+    _audit.record(by.name, 'Order cancelled', 'Order', entityId: order.id, oldValue: old.name, newValue: why);
+    _changed();
+    await _commitOnline('The order could not be cancelled. Nothing was changed.', showDetail: true);
   }
 
   /// Sends [order] out for delivery and issues its bill (numbered, online,
@@ -143,8 +158,8 @@ class OrderingController extends ChangeNotifier {
       _changed();
     }
 
-    if (_vat() == null) return run(null);
-    await _numbered('invoice', run, 'No internet connection: a tax invoice needs the server. Nothing was recorded.');
+    if (_numbers == null) return run(null);
+    await _numbered(invoiceKind(vatShop: _vat() != null), run, 'No internet connection: a numbered bill needs the server. Nothing was recorded.');
   }
 
   /// Takes the next [kind] number and runs [record] with it in one batch,
@@ -196,7 +211,7 @@ class OrderingController extends ChangeNotifier {
     }
 
     if (sale.invoiceNumber == null) return run(null);
-    await _numbered('credit', run, 'No internet connection: a credit note needs the server. Nothing was recorded.');
+    await _numbered(creditKindFor(sale.invoiceSeries), run, 'No internet connection: a credit note needs the server. Nothing was recorded.');
   }
 
   /// What refusing [refused] (line index → qty in that line's unit) takes
@@ -317,8 +332,11 @@ class OrderingController extends ChangeNotifier {
         return payment;
       }
 
-      if (refused.isNotEmpty && vatShop) {
-        return _numbered('credit', handOver, 'No internet connection: refused goods on a tax invoice need a credit note from the server. Nothing was recorded.');
+      // A numbered bill (bills from before numbering carry the sale id) gets
+      // a credit note for refused goods. Delivery staff can't read the bill's
+      // series: the kind follows the shop's VAT setting.
+      if (refused.isNotEmpty && _numbers != null && order.invoiceNumber != order.invoiceId) {
+        return _numbered(vatShop ? 'credit' : 'billcredit', handOver, 'No internet connection: refused goods on a numbered bill need a credit note from the server. Nothing was recorded.');
       }
       final payment = handOver(null);
       if (_guards(Safeguard.onlineOnly)) await _commitOnline('The server refused this delivery. Nothing was recorded.', showDetail: true);
@@ -342,19 +360,19 @@ class OrderingController extends ChangeNotifier {
       return payment;
     }
 
-    if (!vatShop) {
+    if (_numbers == null) {
       final payment = deliver(null);
       if (_guards(Safeguard.onlineOnly)) await _commitOnline('The server refused this delivery. Nothing was recorded.', showDetail: true);
       return payment;
     }
-    // VAT shop: the delivery issues a numbered tax invoice, so it must reach
-    // the server now; retried if another device took the number first.
+    // The delivery issues a numbered bill, so it must reach the server now;
+    // retried if another device took the number first.
     for (var attempt = 1;; attempt++) {
       final BillNumber bill;
       try {
-        bill = await _numbers!.next('invoice', DateTime.now());
+        bill = await _numbers.next(invoiceKind(vatShop: vatShop), DateTime.now());
       } catch (_) {
-        throw PaymentException('No internet connection: a tax invoice needs the server. Nothing was recorded.');
+        throw PaymentException('No internet connection: a numbered bill needs the server. Nothing was recorded.');
       }
       final payment = deliver(bill);
       try {
@@ -362,7 +380,7 @@ class OrderingController extends ChangeNotifier {
         return payment;
       } on OfflineException {
         _changed();
-        throw PaymentException('No internet connection: a tax invoice needs the server. Nothing was recorded.');
+        throw PaymentException('No internet connection: a numbered bill needs the server. Nothing was recorded.');
       } catch (_) {
         _changed();
         if (attempt == 3) throw PaymentException('Could not issue the invoice. Nothing was recorded — try again.');

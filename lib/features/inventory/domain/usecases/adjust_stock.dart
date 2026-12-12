@@ -19,7 +19,7 @@ class AdjustStock {
   final Books _books;
 
   void call(Product product, AdjustmentType type, double qty, String note, {required String userName}) {
-    final wasLow = product.isLowStock;
+    final wasLow = product.needsReorder;
     final before = product.stockQty;
 
     _products.recordAdjustment(product, type, qty, note);
@@ -27,7 +27,7 @@ class AdjustStock {
 
     _audit.record(userName, 'Stock adjusted', 'Product', entityId: product.id, oldValue: formatQty(before), newValue: formatQty(product.stockQty));
 
-    if (!wasLow && product.isLowStock) {
+    if (!wasLow && product.needsReorder) {
       _notifications.notify('Low stock: ${product.name}', 'Only ${product.describeQty(product.stockQty)} left.', role: UserRole.owner);
       _notifications.notify('Low stock: ${product.name}', 'Only ${product.describeQty(product.stockQty)} left.', role: UserRole.employee);
     }

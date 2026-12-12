@@ -29,10 +29,11 @@ class AccountingException implements Exception {
 /// Entries for a record use deterministic ids (`sale-<id>`, `cogs-<id>`),
 /// so the same event can never be booked twice.
 class Books {
-  Books(this._journal, this._settings);
+  Books(this._journal, this._settings, {Iterable<Sale> Function()? sales}) : _sales = sales ?? (() => const <Sale>[]);
 
   final JournalRepository _journal;
   final BusinessSettings Function() _settings;
+  final Iterable<Sale> Function() _sales;
 
   List<JournalEntry> get entries => _journal.entries;
 
@@ -117,6 +118,15 @@ class Books {
     for (final s in sales) {
       if (_journal.byId('sale-${s.id}') != null && _journal.byId('cogs-${s.id}') == null) saleCost(s);
     }
+  }
+
+  /// Call before [p]'s average cost changes: sales of [p] still waiting for
+  /// their cost (invoiced by delivery staff) are booked at the cost the
+  /// goods went out at, which the stock count on this device already
+  /// reflects. With no cost yet, they wait for the first one.
+  void costChanging(Product p) {
+    if (p.purchasePrice <= 0) return;
+    postMissingCosts(_sales().where((s) => s.items.any((i) => i.product.id == p.id)));
   }
 
   /// Cancellation or return: the sale and its cost, reversed.

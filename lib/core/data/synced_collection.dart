@@ -102,6 +102,7 @@ class SyncedCollection<T> {
     _subscription = null;
     _lastDocs = const [];
     _hasUnresolved = false;
+    _defaults.clear();
     items.clear();
   }
 
@@ -110,6 +111,8 @@ class SyncedCollection<T> {
   // whenever any collection changes (every snapshot pings AppSignal).
   List<Json> _lastDocs = const [];
   bool _hasUnresolved = false;
+  // Per document id: what fromJson filled in for fields the stored doc lacks.
+  final Map<String, Json> _defaults = {};
 
   void _retryUnresolved() {
     if (_hasUnresolved) _apply(_lastDocs);
@@ -129,6 +132,8 @@ class SyncedCollection<T> {
         final created = fromJson(json);
         if (created != null) {
           next.add(created);
+          final missing = {for (final e in toJson(created).entries) if (!json.containsKey(e.key)) e.key: e.value};
+          if (missing.isNotEmpty) _defaults[json['id'] as String] = missing;
         } else {
           _hasUnresolved = true;
         }
@@ -161,7 +166,14 @@ class SyncedCollection<T> {
   void save(T item) {
     final json = toJson(item)..removeWhere((key, _) => counters.contains(key));
     final server = serverDoc(idOf(item));
-    if (server != null) json.removeWhere((key, value) => _jsonEquals(value, server[key]));
+    if (server != null) {
+      // A field an older document lacks reads as fromJson's default (e.g.
+      // `?? ''`): still at that default isn't a change, or rules'
+      // changedOnly(...) would see it being added and refuse the write.
+      final defaults = _defaults[idOf(item)] ?? const <String, Object?>{};
+      json.removeWhere((key, value) =>
+          _jsonEquals(value, server[key]) || (!server.containsKey(key) && defaults.containsKey(key) && _jsonEquals(value, defaults[key])));
+    }
     if (json.isEmpty) return;
     _writes?.enqueue(PutOp(name, idOf(item), json));
   }

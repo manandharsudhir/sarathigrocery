@@ -48,11 +48,15 @@ class Sale {
   final double vatAmount;
   final bool vatIncluded;
 
-  /// Tax invoice number (VAT shops), e.g. `2082/83-0012`, from counter
-  /// [invoiceSeries] at [invoiceSeq].
+  /// Bill number, e.g. `2082/83-0012`, from counter [invoiceSeries] at
+  /// [invoiceSeq]: a tax invoice in a VAT shop, else a PAN bill (see
+  /// [isTaxInvoice]). Null on bills from before numbering.
   final String? invoiceNumber;
   final String? invoiceSeries;
   final int? invoiceSeq;
+
+  /// A VAT bill (tax invoice, or its credit note), as opposed to a PAN bill.
+  bool get isTaxInvoice => invoiceNumber != null && !(invoiceSeries ?? '').startsWith('bill');
 
   /// Part of [total] on VAT-exempt goods.
   final double exemptAmount;

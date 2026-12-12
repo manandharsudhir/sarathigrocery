@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sarathigrocery/features/accounting/domain/books.dart';
 
 import 'package:sarathigrocery/core/utils/bs_date.dart';
 import 'package:sarathigrocery/core/utils/formatters.dart';
@@ -85,6 +86,29 @@ class _AccountingScreenState extends State<AccountingScreen> {
     }
   }
 
+  // TEMPORARY: one-off stock gap repair (AccountingController.fixStockGap).
+  Future<void> _fixStock() async {
+    final gap = _c.stockGap;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Fix stock at cost?'),
+        content: Text('Posts one adjustment: stock ${gap >= 0 ? '+' : '−'}${formatNpr(gap.abs())}, cost of goods sold the opposite. '
+            'It is audited and can be undone with another adjustment.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Post adjustment')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      _c.fixStockGap(by: widget.auth.currentUser!);
+    } on AccountingException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final owner = widget.auth.currentUser?.role == UserRole.owner;
@@ -136,7 +160,7 @@ class _AccountingScreenState extends State<AccountingScreen> {
               const Divider(height: 1),
               Expanded(
                 child: TabBarView(children: [
-                  _SimpleView(controller: _c, period: _period),
+                  _SimpleView(controller: _c, period: _period, onFixStock: owner ? _fixStock : null),
                   _ProfitLossView(pl: _c.statements.profitAndLoss(_period.from, _period.to)),
                   _BalanceSheetView(bs: _c.statements.balanceSheet(_period.to)),
                   _TrialBalanceView(controller: _c, period: _period),
@@ -166,10 +190,11 @@ Widget _heading(BuildContext context, String text) => Padding(
 
 /// Plain language: where the owners' money is now, and what it earned.
 class _SimpleView extends StatelessWidget {
-  const _SimpleView({required this.controller, required this.period});
+  const _SimpleView({required this.controller, required this.period, this.onFixStock});
 
   final AccountingController controller;
   final Period period;
+  final VoidCallback? onFixStock; // TEMPORARY: see AccountingController.fixStockGap
 
   @override
   Widget build(BuildContext context) {
@@ -194,6 +219,15 @@ class _SimpleView extends StatelessWidget {
                 : [for (final c in checks) if ((c.books - c.records).abs() >= 1) '${c.label}: books ${formatNpr(c.books)}, records ${formatNpr(c.records)}'].join('\n')),
           ),
         ),
+        if (onFixStock != null && controller.stockGap.abs() >= 1)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: FilledButton.icon(
+              icon: const Icon(Icons.build_outlined),
+              label: Text('Fix stock at cost (${formatNpr(controller.stockGap)})'),
+              onPressed: onFixStock,
+            ),
+          ),
         if (controller.salesWithoutCost.isNotEmpty)
           Card(
             color: Colors.orange.shade50,

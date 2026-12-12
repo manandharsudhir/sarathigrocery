@@ -11,6 +11,41 @@ import 'package:sarathigrocery/features/inventory/presentation/pages/product_for
 import 'package:sarathigrocery/features/settings/domain/entities/business_settings.dart';
 import 'package:sarathigrocery/features/settings/presentation/controllers/settings_controller.dart';
 
+enum InventoryFilter {
+  all('All'),
+  inStock('In stock'),
+  low('Low stock'),
+  out('Out of stock'),
+  unpriced('No price yet'),
+  nearExpiry('Near expiry'),
+  inactive('Inactive');
+
+  const InventoryFilter(this.label);
+  final String label;
+
+  /// Inactive products show only under [inactive].
+  bool matches(Product p) => this == inactive
+      ? !p.isActive
+      : p.isActive &&
+          switch (this) {
+            all || inactive => true,
+            inStock => !p.isOutOfStock,
+            low => p.isLowStock,
+            out => p.isOutOfStock,
+            unpriced => p.sellUnits.any((u) => p.isUnpriced(u.label)),
+            nearExpiry => p.isNearExpiry,
+          };
+}
+
+enum InventorySort {
+  name('Name'),
+  stock('Stock, lowest first'),
+  recent('Recently added');
+
+  const InventorySort(this.label);
+  final String label;
+}
+
 class InventoryScreen extends StatefulWidget {
   const InventoryScreen({super.key, required this.controller, required this.auth, required this.settings, this.returnToSupplier});
 
@@ -27,15 +62,39 @@ class InventoryScreen extends StatefulWidget {
 
 class _InventoryScreenState extends State<InventoryScreen> {
   String _query = '';
+  InventoryFilter _filter = InventoryFilter.all;
+  InventorySort _sort = InventorySort.name;
 
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
     final canManage = widget.auth.can(Permission.manageProducts);
-    final products = controller.products.where((p) => p.matches(_query)).toList();
+    final all = controller.products;
+    final filters = [
+      for (final f in InventoryFilter.values)
+        if ((f != InventoryFilter.nearExpiry || widget.settings.has(Feature.expiry)) && (f != InventoryFilter.inactive || all.any((p) => !p.isActive))) f,
+    ];
+    final filter = filters.contains(_filter) ? _filter : InventoryFilter.all;
+    final products = all.where((p) => filter.matches(p) && p.matches(_query)).toList()
+      ..sort(switch (_sort) {
+        InventorySort.name => (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+        InventorySort.stock => (a, b) => a.availableStock.compareTo(b.availableStock),
+        InventorySort.recent => (a, b) => b.id.compareTo(a.id), // ids are time-ordered
+      });
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Inventory')),
+      appBar: AppBar(
+        title: const Text('Inventory'),
+        actions: [
+          PopupMenuButton<InventorySort>(
+            tooltip: 'Sort',
+            icon: const Icon(Icons.sort),
+            initialValue: _sort,
+            onSelected: (v) => setState(() => _sort = v),
+            itemBuilder: (_) => [for (final v in InventorySort.values) CheckedPopupMenuItem(value: v, checked: v == _sort, child: Text(v.label))],
+          ),
+        ],
+      ),
       body: Column(
         children: [
           Padding(
@@ -50,7 +109,21 @@ class _InventoryScreenState extends State<InventoryScreen> {
               onChanged: (v) => setState(() => _query = v),
             ),
           ),
-          Expanded(
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                for (final f in filters)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: FilterChip(label: Text('${f.label} (${all.where(f.matches).length})'), selected: filter == f, onSelected: (_) => setState(() => _filter = f)),
+                  ),
+              ],
+            ),
+          ),
+          if (products.isEmpty) const Expanded(child: Center(child: Text('No products match.'))),
+          if (products.isNotEmpty) Expanded(
             child: ListView.separated(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
               itemCount: products.length,
@@ -114,8 +187,9 @@ class _ProductTile extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (!product.isActive) const StatusBadge(label: 'Inactive', color: Colors.grey),
-                if (product.isLowStock) const StatusBadge(label: 'Low Stock', color: Colors.red),
-                if (product.isLowStock && nearExpiry) const SizedBox(width: 4),
+                if (product.isOutOfStock) const StatusBadge(label: 'Out of Stock', color: Colors.red),
+                if (product.isLowStock) const StatusBadge(label: 'Low Stock', color: Colors.orange),
+                if (product.needsReorder && nearExpiry) const SizedBox(width: 4),
                 if (nearExpiry) const StatusBadge(label: 'Near Expiry', color: Colors.amber),
               ],
             ),

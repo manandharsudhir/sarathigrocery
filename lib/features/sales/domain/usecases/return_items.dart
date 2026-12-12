@@ -88,7 +88,8 @@ class ReturnItems {
       returnOf: sale.id,
     );
     for (final i in lines) {
-      _products.increaseStock(i.product, -i.baseQty);
+      _books.costChanging(i.product);
+      _products.restock(i.product, -i.baseQty, unitCost: i.unitCost == null ? null : i.unitCost! / i.size);
     }
     if (sale.isCredit && sale.customer != null) {
       _customers.applyBalanceChange(sale.customer!, back.total);

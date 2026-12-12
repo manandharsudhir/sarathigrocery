@@ -17,6 +17,7 @@ import 'package:sarathigrocery/core/utils/bs_date.dart';
 import 'package:sarathigrocery/features/accounting/domain/entities/accounts.dart';
 import 'package:sarathigrocery/features/cash/domain/entities/cash_entry_type.dart';
 import 'package:sarathigrocery/features/customers/domain/entities/customer_payment.dart';
+import 'package:sarathigrocery/features/inventory/domain/entities/product.dart';
 import 'package:sarathigrocery/features/inventory/domain/entities/product_pack.dart';
 import 'package:sarathigrocery/features/ordering/domain/entities/delivery_type.dart';
 import 'package:sarathigrocery/features/ordering/domain/entities/order_status.dart';
@@ -122,7 +123,7 @@ void main() {
     await pumpEventQueue();
     final dOrder = delivery.ordering.orders.single;
     final d = delivery.auth.currentUser!;
-    delivery.ordering.advanceOrderStatus(dOrder, OrderStatus.outForDelivery, userName: d.name, userId: d.id);
+    await delivery.ordering.dispatch(dOrder, by: delivery.auth.currentUser!);
     await pumpEventQueue();
     await delivery.ordering.deliverAndCollect(dOrder, amount: 7000, method: PaymentMethod.cash, signature: signature, signedName: 'Gurung', collector: d);
     await pumpEventQueue();
@@ -159,7 +160,7 @@ void main() {
     final invoiced = cashier.sales.sales.firstWhere((x) => x.orderId != null);
     cashier.sales.collect(invoiced, 100, method: PaymentMethod.cash, collector: a);
     await pumpEventQueue();
-    owner.sales.cancelSale(owner.sales.sales.last, 'customer changed mind', userName: o.name);
+    await owner.sales.reverse(owner.sales.sales.last, SaleStatus.cancelled, 'customer changed mind', userName: o.name);
     final supplier = cashier.suppliers.suppliers.first;
     cashier.purchasing.createPurchase(supplier: supplier, items: [PurchaseItem(product: cashier.inventory.products.first, qty: 5, unitCost: 2700)], paidAmount: 5000, userName: a.name);
     final cGhee = cashier.inventory.products.firstWhere((p) => p.name == 'Ghee');
@@ -190,6 +191,23 @@ void main() {
     final partner = await device('9800000010');
     final pu = partner.auth.currentUser!;
     partner.cash.capitalIn('Partner', 10000, 'cash', userName: pu.name);
+    // Unbilled orders cancelled: one still placed (by the founder), one
+    // being prepared (by the co-owner). Cancelling releases the reservation.
+    Map<Product, num> twoItems(AppScope s) => {
+          s.inventory.products.firstWhere((p) => p.name == 'Ghee'): 1,
+          s.inventory.products.firstWhere((p) => p.name.startsWith('Basmati')): 2,
+        };
+    final toCancel = employee.ordering.placeOrderFor(eGurung, atMinimum(twoItems(employee)), deliveryType: DeliveryType.delivery, address: 'Koteshwor', staff: e)!;
+    final toCancel2 = employee.ordering.placeOrderFor(eGurung, atMinimum(twoItems(employee)), deliveryType: DeliveryType.pickup, staff: e)!;
+    await pumpEventQueue();
+    await owner.ordering.cancel(owner.ordering.orders.firstWhere((x) => x.id == toCancel.id), 'customer changed mind', by: o);
+    await pumpEventQueue();
+    final pCancel2 = partner.ordering.orders.firstWhere((x) => x.id == toCancel2.id);
+    partner.ordering.advanceOrderStatus(pCancel2, OrderStatus.preparing, userName: pu.name, userId: pu.id);
+    await pumpEventQueue();
+    await partner.ordering.cancel(pCancel2, 'out of stock at supplier', by: pu);
+    await pumpEventQueue();
+    expect([toCancel.id, toCancel2.id].map((id) => owner.ordering.orders.firstWhere((x) => x.id == id).status), everyElement(OrderStatus.cancelled));
     owner.employees.handOverFounding(owner.employees.employees.firstWhere((u) => u.id == pu.id), by: o);
     await pumpEventQueue();
     partner.employees.handOverFounding(partner.employees.employees.firstWhere((u) => u.id == o.id), by: pu);
@@ -206,9 +224,10 @@ void main() {
     final oGurung = owner.customers.customers.firstWhere((c) => c.id == gurung.id);
     final oSecond = owner.ordering.placeOrderFor(oGurung, atMinimum({owner.inventory.products.firstWhere((p) => p.name == 'Ghee'): 1}), deliveryType: DeliveryType.pickup, staff: o)!;
     await pumpEventQueue();
-    for (final st in [OrderStatus.confirmed, OrderStatus.preparing, OrderStatus.ready, OrderStatus.outForDelivery]) {
+    for (final st in [OrderStatus.confirmed, OrderStatus.preparing, OrderStatus.ready]) {
       owner.ordering.advanceOrderStatus(oSecond, st, userName: o.name, userId: o.id);
     }
+    await owner.ordering.dispatch(oSecond, by: o);
     await pumpEventQueue();
     await owner.ordering.deliverAndCollect(oSecond, amount: 1000, method: PaymentMethod.wallet, reference: 'KHALTI-9', signature: signature, signedName: 'Gurung', collector: o);
     await pumpEventQueue();
@@ -278,7 +297,7 @@ void main() {
     }
     await pumpEventQueue();
     final dQuick = delivery.ordering.orders.firstWhere((x) => x.id == quick.id);
-    delivery.ordering.advanceOrderStatus(dQuick, OrderStatus.outForDelivery, userName: d.name, userId: d.id);
+    await delivery.ordering.dispatch(dQuick, by: delivery.auth.currentUser!);
     await pumpEventQueue();
     final quickPaid = await delivery.ordering.deliverAndCollect(dQuick, amount: 5100, method: PaymentMethod.cash, collector: d);
     expect(quickPaid!.isSettled && quickPaid.autoConfirmed, isTrue);

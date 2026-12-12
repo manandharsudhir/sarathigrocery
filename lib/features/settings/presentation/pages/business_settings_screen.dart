@@ -105,16 +105,17 @@ class _BusinessSettingsScreenState extends State<BusinessSettingsScreen> {
           ),
           if (widget.auth.currentUser?.role == UserRole.owner) ...[
             const SizedBox(height: 32),
-            Text('VAT', style: Theme.of(context).textTheme.titleMedium),
+            Text('PAN & VAT', style: Theme.of(context).textTheme.titleMedium),
+            const Text('Every sale is a numbered bill (needs internet). Your PAN is printed on it.'),
+            TextField(controller: _pan, keyboardType: TextInputType.number, decoration: InputDecoration(labelText: _vatRegistered ? 'PAN / VAT number' : 'PAN number (optional)')),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('VAT registered'),
-              subtitle: const Text('Every sale becomes a numbered tax invoice (needs internet), and purchases record the supplier\'s VAT.'),
+              subtitle: Text(_vatRegistered ? 'Bills are tax invoices with VAT, and purchases record the supplier\'s VAT.' : 'Bills are PAN bills: no VAT charged.'),
               value: _vatRegistered,
               onChanged: (v) => setState(() => _vatRegistered = v),
             ),
             if (_vatRegistered) ...[
-              TextField(controller: _pan, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'PAN / VAT number')),
               TextField(controller: _tax, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'VAT rate %')),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -133,9 +134,9 @@ class _BusinessSettingsScreenState extends State<BusinessSettingsScreen> {
                     return;
                   }
                   widget.controller.setVat(registered: _vatRegistered, pan: _pan.text, rate: double.tryParse(_tax.text) ?? 13, pricesIncludeVat: _pricesIncludeVat);
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('VAT settings saved')));
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('PAN & VAT saved')));
                 },
-                child: const Text('Save VAT settings'),
+                child: const Text('Save PAN & VAT'),
               ),
             ),
             const Text('Check the bill format and VAT treatment with your accountant before issuing real tax invoices.', style: TextStyle(color: Colors.grey)),

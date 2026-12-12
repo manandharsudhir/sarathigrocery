@@ -174,7 +174,7 @@ class SalesController extends ChangeNotifier {
       try {
         bills = [for (final kind in kinds) await _numbers!.next(kind, DateTime.now())];
       } catch (_) {
-        throw AccountingException('No internet connection: a VAT bill needs the server. Nothing was recorded.');
+        throw AccountingException('No internet connection: a numbered bill needs the server. Nothing was recorded.');
       }
       final result = record(bills);
       try {
@@ -182,7 +182,7 @@ class SalesController extends ChangeNotifier {
         return result;
       } on OfflineException {
         notifyListeners();
-        throw AccountingException('No internet connection: a VAT bill needs the server. Nothing was recorded.');
+        throw AccountingException('No internet connection: a numbered bill needs the server. Nothing was recorded.');
       } catch (_) {
         notifyListeners();
         if (attempt == 3) throw AccountingException('Could not issue the bill. Nothing was recorded — try again.');
@@ -190,7 +190,8 @@ class SalesController extends ChangeNotifier {
     }
   }
 
-  /// Records a sale; in a VAT shop as a numbered tax invoice (online).
+  /// Records a sale as a numbered bill (online): a tax invoice in a VAT
+  /// shop, else a PAN bill.
   /// [paidNow] on an udharo sale: part paid at the counter, recorded as a
   /// payment against the bill in the same batch, so the balance only goes
   /// up by the rest.
@@ -235,9 +236,9 @@ class SalesController extends ChangeNotifier {
       return sale;
     }
 
-    final invoice = issuesTaxInvoices, credit = corrects?.invoiceNumber != null;
+    final invoice = _numbers != null, credit = corrects?.invoiceNumber != null;
     if (!invoice && !credit) return record(null, null);
-    return _numberedAll([if (invoice) 'invoice', if (credit) 'credit'], (b) => record(invoice ? b.first : null, credit ? b.last : null));
+    return _numberedAll([if (invoice) invoiceKind(vatShop: issuesTaxInvoices), if (credit) creditKindFor(corrects!.invoiceSeries)], (b) => record(invoice ? b.first : null, credit ? b.last : null));
   }
 
   /// How much of udharo bill [sale] is paid off, from the customer's
@@ -289,7 +290,7 @@ class SalesController extends ChangeNotifier {
 
     if (sale.invoiceNumber == null) return run(null);
     if (sale.status != SaleStatus.completed) return false;
-    return _numbered('credit', run);
+    return _numbered(creditKindFor(sale.invoiceSeries), run);
   }
 
   /// A counter sale that can be corrected or take items back: completed,
@@ -319,7 +320,7 @@ class SalesController extends ChangeNotifier {
 
     if (sale.invoiceNumber == null) return run(null);
     _returnItems.check(sale, returned, reason, vat: _vat(), creditNote: (series: '', seq: 0, number: ''));
-    return _numbered('credit', run);
+    return _numbered(creditKindFor(sale.invoiceSeries), run);
   }
 
   bool cancelSale(Sale sale, String reason, {required String userName}) {

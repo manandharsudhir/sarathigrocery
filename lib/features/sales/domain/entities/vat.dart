@@ -16,12 +16,22 @@ double vatOn(double taxable, VatTerms? terms) {
 /// (`invoice-2082`), [seq] its next number, [number] what is printed.
 typedef BillNumber = ({String series, int seq, String number});
 
-/// Counter id and printed number for [kind] (`invoice` / `credit`) in the
+/// Every bill is numbered in order per fiscal year. A VAT shop issues tax
+/// invoices (`invoice`) and credit notes (`credit`); a shop without VAT
+/// issues PAN bills (`bill`) and their credit notes (`billcredit`), a
+/// separate series so switching VAT on starts tax invoices at 1.
+String invoiceKind({required bool vatShop}) => vatShop ? 'invoice' : 'bill';
+
+/// The credit-note series for reversing [billSeries] (a sale's
+/// `invoiceSeries`): follows the bill, not today's VAT setting.
+String creditKindFor(String? billSeries) => billSeries != null && billSeries.startsWith('bill') ? 'billcredit' : 'credit';
+
+/// Counter id and printed number for [kind] (see [invoiceKind]) in the
 /// fiscal year containing [date]: e.g. `2082/83-0007`.
 ({String series, String Function(int seq) format}) billSeries(String kind, DateTime date) {
   final fy = BsDate.fromAd(date).fiscalYear;
   return (
     series: '$kind-$fy',
-    format: (seq) => '${kind == 'credit' ? 'CN ' : ''}${BsDate.fiscalYearLabel(fy)}-${seq.toString().padLeft(4, '0')}',
+    format: (seq) => '${kind.endsWith('credit') ? 'CN ' : ''}${BsDate.fiscalYearLabel(fy)}-${seq.toString().padLeft(4, '0')}',
   );
 }
